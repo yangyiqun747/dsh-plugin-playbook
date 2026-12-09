@@ -1,6 +1,6 @@
 {
   "name": "@yangyiqun747/dsh-plugin-playbook",
-  "version": "0.14.0",
+  "version": "0.14.1",
   "description": "Playbook for DeepSeek Harness: turn a successful task into a reusable SOP + pitfall list, then replay it on similar tasks as native DSH skills.",
   "type": "module",
   "license": "MIT",

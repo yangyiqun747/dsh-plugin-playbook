@@ -1,10 +1,27 @@
 # Changelog
 
-All notable changes to `dsh-plugin-playbook` are documented here.
+All notable changes to `@yangyiqun747/dsh-plugin-playbook` are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/1.1.0/), and this
 project adheres to [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
+
+## 0.14.1 — 2026-12-09
+
+- Fixed: `gate_status` looked the live gate session up by agent id while sessions
+  are keyed by the workspace gate directory, so an open gate was reported as
+  "this session has no active gate". It now uses the same lookup as the guard
+  and the prompt section.
+- Fixed: the in-flight gate session map was allocated inside `registerGates`, so
+  `set_bundle` off/on or `remove_bundle` + `install_bundle` wiped every recorded
+  evidence of an open gate. The map is module-scoped now (the ESM module is not
+  re-imported on a re-apply) and a regression test re-applies the plugin over an
+  open gate, then asserts the guard still denies `edit` and `gate_status` still
+  reports the same `active_id`.
+- Docs: README and CHANGELOG reference the scoped package name
+  `@yangyiqun747/dsh-plugin-playbook`; the gate-verification table records the
+  new results.
+- Tests: 144/144.
 
 ## 0.14.0 — 2026-12-09
 

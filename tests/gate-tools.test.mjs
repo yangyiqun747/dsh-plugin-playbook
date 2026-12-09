@@ -59,10 +59,8 @@ const ITEMS = [
   { id: 'docs', check: 'README 已更新', evidence: 'README 段落' },
 ];
 
-async function harness(services = {}) {
-  const workspace = await mkdtemp(join(tmpdir(), 'playbook-gates-'));
-  const mock = mockContext(services);
-  const sessions = registerGates(mock.ctx, {
+function gateDeps(workspace, mock) {
+  return {
     workspaceOf: () => workspace,
     playbookDirOf: () => join(workspace, '.dsh', 'playbooks'),
     gateDirName: '.dsh/gates',
@@ -71,7 +69,14 @@ async function harness(services = {}) {
     nowIso: () => new Date().toISOString(),
     optionalService: (ctx, key) => ctx.get(key),
     logger: mock.ctx.logger,
-  });
+  };
+}
+
+async function harness(services = {}) {
+  const workspace = await mkdtemp(join(tmpdir(), 'playbook-gates-'));
+  const mock = mockContext(services);
+  const deps = gateDeps(workspace, mock);
+  const sessions = registerGates(mock.ctx, deps);
   const tool = name => {
     const definition = mock.tools.get(name);
     assert.ok(definition !== undefined, `tool ${name} is registered`);
@@ -80,7 +85,10 @@ async function harness(services = {}) {
   const call = (name, args, agent = AGENT) => tool(name).execute(args, { agent, signal: undefined });
   const guard = exec => mock.listeners.get('tools/pre-execute')[0](exec, async () => ({ kind: 'allow' }));
   const section = agent => mock.sections.get('playbook:gates').text({ agent });
-  return { workspace, mock, sessions, tool, call, guard, section };
+  // The live session map is module-scoped: look this workspace's entry up by
+  // its gate directory instead of taking the first value of the shared map.
+  const session = () => sessions.get(join(workspace, '.dsh', 'gates'));
+  return { workspace, mock, deps, sessions, session, tool, call, guard, section };
 }
 
 /** propose → confirm → start, i.e. an open gate of the expected level. */
@@ -116,7 +124,7 @@ test('gate_propose writes an unconfirmed gate and gate_start refuses it', async 
   assert.equal(proposed.updated_existing, false);
   assert.match(await readFile(proposed.file, 'utf8'), /confirmed_by_user: false/);
   await assert.rejects(() => h.call('gate_start', { id: proposed.id }), /not confirmed by the user yet/);
-  assert.equal(h.sessions.size, 0);
+  assert.equal(h.session(), undefined);
 });
 
 test('gate_confirm needs an explicit yes when no question channel exists', async () => {
@@ -183,7 +191,7 @@ test('gate_start activates the gate and switches on native plan mode', async () 
   assert.equal(started.plan_mode, 'committed');
   assert.deepEqual(planCalls, [{ agent: AGENT, active: true }]);
   assert.equal(started.items.length, 2);
-  assert.equal([...h.sessions.values()][0].active, true);
+  assert.equal(h.session().active, true);
 });
 
 test('gate_start survives a missing or throwing plan mode service', async () => {
@@ -196,7 +204,7 @@ test('gate_start survives a missing or throwing plan mode service', async () => 
   const second = await throwing.call('gate_propose', { title: '计划服务报错', items: ITEMS, factors: HARD_FACTORS });
   await throwing.call('gate_confirm', { id: second.id, user_confirmed: true });
   assert.match((await throwing.call('gate_start', { id: second.id, user_confirmed: true })).plan_mode, /^failed: not live$/);
-  assert.equal([...throwing.sessions.values()][0].active, true);
+  assert.equal(throwing.session().active, true);
 });
 
 test('gate_propose persists the risk factors it scored with', async () => {
@@ -232,7 +240,7 @@ test('gate_start asks the user to review the plan before activating', async () =
   assert.match(asked[1].questions[0].detail, /先写代码再跑单测/);
   assert.match(asked[1].questions[0].detail, /unit/);
   assert.equal(started.reviewed_via, 'user-question');
-  assert.equal([...h.sessions.values()][0].active, true);
+  assert.equal(h.session().active, true);
 });
 
 test('gate_start refuses to activate when the user rejects the plan', async () => {
@@ -246,7 +254,7 @@ test('gate_start refuses to activate when the user rejects the plan', async () =
   const proposed = await h.call('gate_propose', { title: '方案被打回', items: ITEMS, factors: HARD_FACTORS });
   await h.call('gate_confirm', { id: proposed.id });
   await assert.rejects(() => h.call('gate_start', { id: proposed.id, plan: '原方案', user_confirmed: true }), /did not approve this plan/);
-  assert.equal(h.sessions.size, 0);
+  assert.equal(h.session(), undefined);
 });
 
 test('the guard blocks the deliverable tools while the gate is open', async () => {
@@ -279,7 +287,7 @@ test('the guard opens the breaker after MAX_BOUNCES and hands the call back to t
   assert.equal((await once()).kind, 'deny');
   assert.equal((await once()).kind, 'deny');
   assert.deepEqual(await once(), { kind: 'allow' });
-  assert.equal([...h.sessions.values()][0].breaker, true);
+  assert.equal(h.session().breaker, true);
   assert.match(h.mock.warnings.join('\n'), /breaker open/);
   assert.match(h.section(AGENT), /熔断已触发/);
 });
@@ -312,13 +320,13 @@ test('gate_check + gate_finish(pass) records stats and closes the gate', async (
   assert.equal(finished.runs, 1);
   assert.equal(finished.passed, 1);
   assert.equal(finished.failed, 0);
-  assert.equal([...h.sessions.values()][0].active, false);
+  assert.equal(h.session().active, false);
   const text = await readFile(finished.file, 'utf8');
   assert.match(text, /passed: 1/);
   assert.match(text, /全绿/);
   // A passing gate is the one moment the evidence already exists in checked
   // form, so a draft must appear without any model work.
-  const gateId = [...h.sessions.values()][0].gate.id;
+  const gateId = h.session().gate.id;
   assert.equal(finished.draft, `gate-${gateId}`);
   assert.equal(finished.draft_action, 'created');
   const draft = await readFile(join(h.workspace, '.dsh', 'playbooks', `${finished.draft}.md`), 'utf8');
@@ -433,4 +441,24 @@ test('one workspace, one gate: a subagent in the same workspace is gated too', a
   const sub = await h.call('gate_check', { item: 'unit', status: 'passed', command: 'node --test', exit_code: 0 }, VERIFIER);
   assert.equal(sub.independent, true);
   assert.deepEqual(sub.missing, ['docs']);
+});
+
+test('re-applying the plugin keeps an in-flight gate session (0.14.1)', async () => {
+  const h = await openGate();
+  assert.equal(h.session().active, true);
+
+  // The host re-runs `apply` on set_bundle off/on and on remove+install, but
+  // Node keeps the module instance, so the session map must be module-scoped.
+  const reapplied = mockContext();
+  const sessions = registerGates(reapplied.ctx, gateDeps(h.workspace, reapplied));
+  assert.equal(sessions, h.sessions, 'the session map survives a re-apply');
+
+  const guard = reapplied.listeners.get('tools/pre-execute')[0];
+  const denied = await guard({ name: 'edit', agent: AGENT }, async () => ({ kind: 'allow' }));
+  assert.equal(denied.kind, 'deny');
+  assert.match(denied.reason, /尚未通过，已拦截 `edit`/);
+
+  const status = await reapplied.tools.get('gate_status').execute({}, { agent: AGENT });
+  assert.equal(status.active_id, h.proposed.id);
+  assert.deepEqual(status.missing, ['unit', 'docs']);
 });

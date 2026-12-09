@@ -1,4 +1,4 @@
-# dsh-plugin-playbook
+# @yangyiqun747/dsh-plugin-playbook
 
 DeepSeek Harness 的**经验复用 + 交付闸门**插件：一次任务成功跑完后，把「可复用的 SOP + 踩过的坑」沉淀成一条
 playbook；下次遇到同质任务时，它作为**原生 Skill** 出现在技能目录里，模型按需加载并照着做。
@@ -272,7 +272,7 @@ R = 0.5 × D + 0.5 × (1 − P)
 ```yaml
 - insert:
     - id: playbook
-      name: dsh-plugin-playbook
+      name: '@yangyiqun747/dsh-plugin-playbook'
       config:
         dir: .dsh/playbooks
         gateDir: .dsh/gates
@@ -379,7 +379,7 @@ dsh plugin --profile desktop add <本目录的绝对路径>
 dsh plugin --profile desktop add github:yangyiqun747/dsh-plugin-playbook
 
 # 从 npm 装（发布名 `@yangyiqun747/dsh-plugin-playbook`）
-dsh plugin --profile desktop add @yangyiqun747/dsh-plugin-playbook@0.14.0
+dsh plugin --profile desktop add @yangyiqun747/dsh-plugin-playbook@0.14.1
 ```
 
 装完重启 DSH。`client.js` 的改动刷新页面即可；`lib/*.js` 必须重启才会重新 import。
@@ -419,8 +419,9 @@ npm test
 | `L3` 独立验证 | ✅ 生效 | 派原生 `subagent` 复跑验证：它的 `gate_check` 返回 `检查项 \`unit\` → passed（记录人：adacdbbe-dc41-4b51-806c-56c3b920a2e9，独立验证）`（root 是 `session-d509ba29-8737-45c1-b9be-9a18e2fb151a`，两者 id 不同），提示段落随之出现 `L3 独立验证已覆盖：unit`；它自己跑出的 `tests 68 / pass 68 / fail 0` 与我的记录一致 |
 | `gate_finish(pass)` 拒绝放行 | ✅ 生效 | `activation` 记为 failed 后调用，返回 `Error: cannot pass: missing evidence for []...; failed items [activation]`，没有放行 |
 | 提示段落对 failed 项的播报 | 🐛 曾有 bug，已修 | 旧版 `sectionText` 把「有记录」当「已通过」：`activation` 已是 failed 仍播报「必过项证据已齐」。现在会播报 `⚠ 必过项证据为 failed：activation（补一份通过证据，补不上就只能 gate_finish(outcome="fail")，不许放行）`；回归测试 `the gate section names failed items instead of announcing the gate is ready` |
-| 重复 `install_bundle` | ⚠ 会返回 `application: failed` | 包已 link 到 profile 时再装，返回 `{"stage":"install","enabled":true,"changed":false,"application":"failed","error":{"code":"ambiguous-install"}}`。**这不代表插件没激活**：`node_modules/dsh-plugin-playbook` 仍是指向本目录的 Junction、profile 的 `dsh.profile.bundles` 仍含它、新工具照常可调用 |
-| 闸门会话的生命周期 | ⚠ 随每次 apply 重建 | `lib/gate-tools.js:215` 的 `const sessions = createGateSessions();` 在 `registerGates` 内 → `set_bundle` 开关或任何重装都会**清空在飞的闸门证据**。闸门激活期间不要重装 |
+| 重复 `install_bundle` | ⚠ 会返回 `application: failed` | 包已 link 到 profile 时再装，返回 `{"stage":"install","enabled":true,"changed":false,"application":"failed","error":{"code":"ambiguous-install"}}`。**这不代表插件没激活**：`node_modules/@yangyiqun747/dsh-plugin-playbook` 仍是指向本目录的 Junction、profile 的 `dsh.profile.bundles` 仍含它、新工具照常可调用 |
+| `gate_status` 的会话查找 | 🐛 曾有 bug，已修 | 它用 `sessions.get(keyOf(agent))`（agent id）查，而会话按**工作区闸门目录**存 → 闸门开着也报「本会话还没有激活闸门」。0.14.1 改用 `sessionFor(agent)`，和守卫、提示段落走同一套查找 |
+| 闸门会话的生命周期 | ✅ 0.14.1 起不再丢 | 会话表原先在 `registerGates` 里新建，`set_bundle` 开关或任何重装都会**清空在飞的闸门证据**；现在改成模块级单例（重装只重跑 `apply`、不重新 import 模块）。回归测试 `re-applying the plugin keeps an in-flight gate session`：重新 apply 后守卫仍拒 `edit`，`gate_status` 仍报同一个 `active_id` |
 | `/playbook gates` 斜杠命令 | ✅ 生效 | 对着真实闸门文件跑：列表给出 `✔ L3  dsh-host  为 DSH 开发并热装本地 Host 插件` + `通过率 0%（跑 2 · 过 0 · 失 2 · 返工 2）· R=0.918`；`gates <id>` 打出全部 7 个检查项的 `[必过]/[可选]` 标记与历史；未知 id 与拿不到工作区目录各有明确报错 |
 
 闸门自己的三次运行结果记在 `.dsh/gates/dsh-host.md`：第一次 `通过 0/1 · 失败 1 · 返工 1`；第二次
@@ -434,7 +435,7 @@ npm test
 
 ## 开发与热加载
 
-- 插件以 **symlink / Windows Junction** 形式安装（`node_modules/dsh-plugin-playbook` → 本目录），所以改代码不用重装。
+- 插件以 **symlink / Windows Junction** 形式安装（`node_modules/@yangyiqun747/dsh-plugin-playbook` → 本目录），所以改代码不用重装。
 - **改 `lib/*.js` 的代码，必须重启 DSH 才生效**（实测两次，见下）；只有 `cordis.patch.yml` 里
   的 `config` 变化能靠重装即时生效：
   - `set_bundle(false)` → `set_bundle(true)` 返回 `applied`，但只重跑 `apply`，**不重新 import 模块**。
@@ -451,7 +452,7 @@ npm test
 
   ```bash
   cd ~/.dsh/profiles/desktop
-  node --input-type=module -e "import('dsh-plugin-playbook').then(m => console.log(m.name))"
+  node --input-type=module -e "import('@yangyiqun747/dsh-plugin-playbook').then(m => console.log(m.name))"
   ```
 
 ## 设计取舍
