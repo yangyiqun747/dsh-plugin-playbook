@@ -1,4 +1,4 @@
-# dsh-plugin-playbook bundle patch: mounts the playbook plugin into the host
+# @yangyiqun747/dsh-plugin-playbook bundle patch: mounts the playbook plugin into the host
 # composition of a dsh profile. The plugin registers the `playbook_*` tools into
 # the shared `tools` registry, one skill provider into `skills` (each active
 # playbook becomes a native skill the model can load on demand), one `/playbook`
@@ -10,7 +10,7 @@
 - insert:
     - id: playbook
       # Node-resolvable package name — must stay in sync with package.json `name`.
-      name: dsh-plugin-playbook
+      name: '@yangyiqun747/dsh-plugin-playbook'
       config:
         # Playbook store, relative to the session workspace.
         dir: .dsh/playbooks

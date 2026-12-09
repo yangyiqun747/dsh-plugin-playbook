@@ -5,16 +5,19 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  deletePlaybook,
   freeId,
   listPlaybooks,
   normalizeEntry,
   parseDocument,
   playbookDir,
   readPlaybook,
+  relevanceScore,
   renderBody,
   scoreEntry,
   serialize,
   slugify,
+  touchUsage,
   writePlaybook,
 } from '../lib/store.js';
 
@@ -134,4 +137,49 @@ test('scoreEntry rewards proven experience and penalises failures', () => {
   const proven = { ...base, stats: { uses: 5, ok: 5, fail: 0 } };
   const broken = { ...base, stats: { uses: 5, ok: 0, fail: 5 } };
   assert.ok(scoreEntry(proven, { query: 'task' }) > scoreEntry(broken, { query: 'task' }));
+});
+
+test('deletePlaybook unlinks one file and refuses unsafe ids', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'playbook-store-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+
+  await writePlaybook(dir, normalizeEntry({ id: 'ask-me', title: 'Ask me' }, 'body', join(dir, 'ask-me.md')));
+  await writePlaybook(dir, normalizeEntry({ id: 'ask-me-too', title: 'Ask me too' }, 'body', join(dir, 'ask-me-too.md')));
+
+  assert.equal(await deletePlaybook(dir, 'ask-me'), true);
+  assert.equal(await deletePlaybook(dir, 'ask-me'), false, 'a missing file is not an error');
+  const { entries } = await listPlaybooks(dir);
+  assert.deepEqual(entries.map(entry => entry.id), ['ask-me-too']);
+
+  for (const id of ['../ask-me-too', 'sub/ask-me-too', '', '.', '..']) {
+    assert.equal(await deletePlaybook(dir, id), false, `id ${JSON.stringify(id)} must be refused`);
+  }
+  const after = await listPlaybooks(dir);
+  assert.equal(after.entries.length, 1, 'refused ids leave the store untouched');
+});
+
+test('relevanceScore ignores the track record', () => {
+  // The floor asks "is this about my task", not "did it work before".
+  const veteran = { ...normalizeEntry({ id: 'v', title: 'unrelated' }, 'body', 'v.md'), stats: { uses: 9, ok: 9, fail: 0 } };
+  assert.equal(relevanceScore(veteran, { query: 'jetson' }), 0);
+  assert.ok(scoreEntry(veteran, { query: 'jetson' }) > 0, 'scoreEntry still rewards the record for ordering');
+});
+
+test('touchUsage records a use and keeps the publication date', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'playbook-usage-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+
+  const entry = await writePlaybook(dir, normalizeEntry({ id: 'used', title: 'Used', updated: '2026-01-02T00:00:00.000Z' }, 'body', join(dir, 'used.md')));
+  const written = await readPlaybook(entry);
+  const published = written.updated;
+
+  touchUsage(written, '2026-03-01T00:00:00.000Z');
+  assert.equal(written.stats.uses, 1);
+  assert.equal(written.stats.lastUsed, '2026-03-01T00:00:00.000Z');
+  assert.equal(written.updated, published, 'a use is not a publication');
+
+  await writePlaybook(dir, written);
+  const reread = await readPlaybook(entry);
+  assert.equal(reread.stats.uses, 1);
+  assert.equal(reread.stats.lastUsed, '2026-03-01T00:00:00.000Z');
 });

@@ -11,7 +11,7 @@ playbook；下次遇到同质任务时，它作为**原生 Skill** 出现在技�
 
 | 贡献 | 说明 |
 | --- | --- |
-| 5 个经验工具 | `playbook_save` / `playbook_search` / `playbook_get` / `playbook_promote` / `playbook_feedback` |
+| 9 个经验工具 | `playbook_save` / `playbook_search` / `playbook_get` / `playbook_promote` / `playbook_feedback` / `playbook_sessions` / `playbook_export` / `playbook_import` / `playbook_verify` |
 | 6 个闸门工具 | `gate_status` / `gate_propose` / `gate_confirm` / `gate_start` / `gate_check` / `gate_finish` |
 | 1 个硬拦截守卫 | `tools/pre-execute` 上拦住 `write` / `edit` / `present`，直到已确认的 L2+ 闸门逐项通过 |
 | 1 个 Skill Provider | `active` 状态的每条 playbook 都以 `playbook-<id>` 出现在技能目录，用内置 `skill` 工具加载 |
@@ -71,6 +71,8 @@ playbook_promote → active      active 才会作为 Skill 暴露、才会被召
 playbook_feedback(ok|fail)     写回 stats
              ↓ 连续失败
         自动降级 → draft / deprecated
+             ↓ 项目结束 / 用户说「用不到了」
+        归档 archived         文件保留、检索默认跳过、随时 restore 回 draft
 ```
 
 自动降级规则（只在 `active` 上触发）：
@@ -82,12 +84,96 @@ playbook_feedback(ok|fail)     写回 stats
 顺序不能反：`draft` 分支必须排在最后，否则条目在第 2 次失败时就离开 `active`，
 后面那些 `active` 专属的 `deprecated` 判断会变成永远够不到的死代码。
 
+写入与转正提示（0.8.0）：
+
+- **同名不建副本**：`playbook_save` 遇到库里已有同名标题（忽略大小写与首尾空格）时不再新建 `-2` 副本，
+  而是返回既有条目的 id 并标 `duplicate: true`，提示带 `overwrite: true` 更新。此前 13 次保存只进库 10 条，
+  差的正是这类重复标题。
+- **该转正时会喊**：草稿被复用成功 2 次后，`playbook_feedback` 返回 `suggest_promote: true` 和一句提示，
+  面板里同一行的状态后面出现「建议转正」。实测 0 次用户主动转正、9/10 条停在草稿，
+  所以把「该转正了」的时机交给数据来说。
+
+归档与恢复（0.9.0）：
+
+- **`archived` 是退役状态，不是删除**：`playbook_promote({ status: 'archived' })`、`/playbook archive <id>`
+  或面板上的「归档」按钮都会把条目改成 `archived`。文件留在 `.dsh/playbooks/` 里，只是
+  `playbook_search` 的候选集不再包含它（显式 `status: 'archived'` 仍可查），Skill 目录也不再暴露。
+- **为什么要有这个状态**：实测库里 10 条有 9 条是两个月前的旧项目（jetson / node-red），用户看面板时
+  被旧条目淹没；而原来的「删除」是硬删（`unlink`），删掉就找不回来。
+- **恢复**：`/playbook restore <id>`、`playbook_promote({ status: 'draft' })` 或面板「恢复」按钮，
+  回到 `draft` 重新确认，不会直接变成 `active`。
+- **`/playbook list` 默认 `visible`**（不含归档），`list all` 才列出全部；面板默认视图同样隐藏归档，
+  顶部多一个「archived」筛选。
+
+## 批量沉淀（0.10.0）
+
+捕获一直有个硬伤：全靠模型在收尾时「想起来」调 `playbook_save`。实测 77 个会话只沉淀了 13 次，
+大部分经验随上下文压缩一起消失了。`0.10.0` 补上从**会话转录**批量提炼的入口：
+
+- **`playbook_sessions`（工具）/ `/playbook capture`（命令）**：直接读
+  `~/.dsh/sessions/--<编码工作区>--/<session>/session.v4.jsonl.zstd`，列出**还没沉淀过**的会话，
+  每个会话给一行「id · 日期 · 轮数 · 标题」和第一条真实诉求。
+- **`/playbook capture <session-id>`**：渲染单个会话的摘要——用户诉求（截断）、用过的工具及次数、
+  收尾时的那段回复——够模型判断「这个会话值不值得沉淀」，再调 `playbook_save` 落成草稿。
+- **已沉淀判定**：`playbook_save` 会把当前会话 id 写进 frontmatter 的 `sourceSession`，
+  capture 用它把「已沉淀 / 待沉淀」分开，不会重复推荐同一个会话。
+- **转录处理细节**：文件是多帧 zstd（每次追加一帧），按魔数 `28 B5 2F FD` 切帧逐帧解压；
+  `user/message` 里混着运行时注入（审批模式变更、时间采样、插件上下文、压缩摘要），
+  按 `source.kind` 与固定前缀过滤，只留真人说的话；没有真实诉求的会话（fork/中止）直接跳过。
+- 实测（本工作区）：76 个会话 · 已沉淀 5 · 待沉淀 71，输出示例：
+
+  ```
+  共 76 个会话 · 已沉淀 5 · 待沉淀 71
+
+  - session-2163b88f-eb30-4b26-b933-5feed0d25fbc · 2026-12-06 · 20 轮 · 通信原理复习资料网页化
+    @C:\Users\杨艺群\Desktop\通信原理习题\第3章习题.docx …
+  ```
+
+自动触发只做了「提示级」：系统提示里写明会话收尾时可以看 `playbook_sessions`，不额外挂钩子，
+避免每回合都多烧 token；批量自动提炼（会话归档时跑一遍）留给 `0.12`。
+
+## 交接与接续检测（0.11.0）
+
+经验库只在「同一个人、同一台机器」里有用是不够的。员工离职、换机器、交给新同事时，
+对方需要的是**提炼过的结论**，不是一段聊天记录。0.11.0 补上可移植交接：
+
+- **`playbook_export`（工具）/ `/playbook export [file]`（命令）**：把工作区里**全部** playbook
+  （含 archived，历史不丢）和交付闸门打成一个自包含 JSON：
+  `kind/schemaVersion/exportedAt` + `source{workspace,host,user}` + `requires{dshVersion,node}`
+  + `counts` + 每条 playbook 的 frontmatter 与正文 + 每个闸门的检查项 + **`checksum`**。
+  默认写到 `<工作区>/.dsh/handover-<日期>.json`，可以直接进 git、发给别人，或拖进任意一台机器。
+- **`playbook_import`（工具）/ `/playbook import <file> [keep|take|rename]`（命令）**：
+  先校验 `kind`/`schemaVersion`/`checksum`，**整包拒绝**而不是导入一半；通过后：
+  - 一律落 `draft`（**active 是本机、本人的决定**，别人的确认不能继承）；
+  - 闸门一律 `confirmed_by_user: false`（未确认的闸门永远不会拦截工具调用）；
+  - `uses/ok/fail` 使用记录保留（历史跟着知识走），`verifiedAt/verifiedBy` 丢弃（换机器就是换环境）；
+  - id 冲突策略：`keep` 保留本地跳过、`take` 用导入的覆盖、`rename` 导入的自动改名（默认 keep）。
+- **`playbook_verify`（工具）/ `/playbook verify [id]`（命令）**：接续检测。把条目里**写死的环境假设**
+  在本机实测一遍，每条给出 `verified` / `needs-review` / `broken`：
+  - 只认反引号里的内容：绝对路径（`C:\…`、`/home/…`、`~/…`）和命令名（`node`、`pnpm`、`ssh`…）；
+  - URL/`/api/…`、斜杠命令、带占位段的路径（`/tmp/xxx/`、`<profile>`）一律跳过，不制造误报；
+  - 路径不存在 → `broken`；**命令**不存在 → `needs-review`（工具可以装，也可能属于目标机器）；
+  - 条目里没写可检测的假设 → `needs-review`（诚实地说「没法自动判断」）；
+  - 只有 `verified` 会写回 `verifiedAt/verifiedBy`，失败不会盖上「已验证」的章。
+
+实测（0.11.0，本工作区 10 条 playbook + 1 个闸门）：导出 99,242 字节、校验和一致；手改一个字后
+导入被「校验和不匹配」整包拒绝；导入侧 10 条全部 `draft`、0 条携带 `verifiedAt`；
+逐条接续检测 → `dsh-host` **verified**（本机有 `node`）、两条 jetson 条目 **broken**（板上路径本机不存在，
+如实报出来）、其余 6 条 **needs-review**（条目里没写可检查的假设）。
+
 ## 召回方式
 
 1. **Skill 目录**：`active` 条目以 `playbook-<id>` 出现，`description` 用 `whenToUse`，模型自己判断相关性后加载。
 2. **主动检索**：`playbook_search` 按 tags（权重 6/4）+ 关键词（标题 5、标签 4、何时使用 3、正文 1）打分，
-   并按 `stats.ok/fail` 微调——已验证有效的排在前面。
-3. **全文**：`playbook_get`。
+   并按 `stats.ok/fail` 微调——已验证有效的排在前面。两条规则由实测数据定死：
+   - **默认 `status: 'any'`**：`draft` 也参与检索。`active` 只决定「是否作为 Skill 暴露」，
+     不决定「经验是否值得读」。此前默认只查 `active`，实测 10 条库里 9 条是草稿，10 次真实检索里 8 次
+     返回的是不相关条目。
+   - **相关度下限 2 分**：只看 tags/标题/`whenToUse`/正文的文本相关度（`relevanceScore`），
+     不含战绩加成。单个正文子串命中只有 1 分，会被当作噪声略去，不再出现「0 分也叫命中」。
+     不给关键词、也不给 tags 时是浏览模式：按更新时间列最近的条目，不设下限。
+3. **全文**：`playbook_get`。读全文就是一次真实复用，会写 `uses += 1` 与 `lastUsed`
+   （`updated` 不动，浏览顺序仍是发布顺序）；写盘失败只记日志，不影响正文返回。
 
 ## 交付闸门
 
@@ -171,26 +257,137 @@ R = 0.5 × D + 0.5 × (1 − P)
 
 ## 配置
 
-`cordis.patch.yml` 的 `config`：
+插件导出了 `Config`（`lib/config.js`，schemastery），所以它的配置页在「设置 → 插件」里能直接改，
+保存时 DSH 会把表单值写回 `cordis.patch.yml` 的 `config`。字段与默认值：
+
+| 字段 | 类型 | 默认值 | 作用 |
+| --- | --- | --- | --- |
+| `dir` | string | `.dsh/playbooks` | 经验库目录，相对当前工作区 |
+| `gateDir` | string | `.dsh/gates` | 闸门库目录，相对当前工作区 |
+| `promptSectionOrder` | natural | `140` | 「经验库（Playbook）」提示段落的排序 |
+| `slashCommand` | boolean | `true` | 是否注册 `/playbook` 斜杠命令 |
+
+同一份值也可以手写进 `cordis.patch.yml`：
 
 ```yaml
 - insert:
     - id: playbook
       name: dsh-plugin-playbook
       config:
-        dir: .dsh/playbooks      # 经验库，相对工作区
-        gateDir: .dsh/gates      # 闸门库，相对工作区
-        promptSectionOrder: 140  # 系统提示段落排序
+        dir: .dsh/playbooks
+        gateDir: .dsh/gates
+        promptSectionOrder: 140
         slashCommand: true
 ```
 
+> 缺字段一律回落到上表默认值；填了非默认值时，配置页表单会把它标成「已修改」。
+
+### 闸门通过时，草稿自己长出来（0.13.0）
+
+`gate_finish(pass)` 是整次任务里唯一「证据已经以机器可校验的形式存在」的时刻：检查项、每项的命令和退出码、以及历史上被打回的原因，全都齐了。所以这时插件会顺手起草一条 playbook（**不需要模型参与**）：
+
+- id 固定为 `gate-<闸门 id>`，标题是「<闸门标题> 的交付流程」，状态一律 `draft`；
+- SOP 段落 = 闸门检查项逐条 + 当时真正跑过的命令与退出码；
+- 「坑」段落 = 闸门历史里被打回的那几次（没有失败记录就不写）；
+- 已经转正（`active`）且**与闸门同名**的条目、同 id 条目、或者 tags 里带着这个闸门 id 的手写条目，**不会被覆盖或重复创建**，`gate_finish` 的结果行会说明是新建、刷新还是保留。（同名规则是 0.13.1 补的：`dsh-host` 闸门对应的手工条目 id 正好也叫 `dsh-host`，0.13.0 会为它再起一条 `gate-dsh-host`。）
+
+起草只是把机械可推的部分放到你面前；真正值得复用的「为什么这么做、哪里出乎意料」还得有人补。补完在面板点「转正」。
+
+## 面板（设置 → 经验库）
+
+### 不用记命令：工作区那一行三个按钮（0.12.0）
+
+面板上每个工作区的表头右侧有一组按钮，动作都落在**这个工作区**上，不需要在会话里敲命令：
+
+| 按钮 | 等价命令 | 做了什么 |
+| --- | --- | --- |
+| **导出交接包** | `/playbook export` | 把所有 playbook（含 archived）和闸门写成一个 `.dsh/handover-<日期>.json`，结果行显示路径、大小、条数 |
+| **导入交接包** | `/playbook import <file>` | 弹文件选择框，读完直接在浏览器里 POST 给 Host；旁边的下拉是冲突策略（保留本地 / 覆盖本地 / 改名并存），导完自动刷新列表 |
+| **接续检测** | `/playbook verify` | 逐条在本机实测写死的路径和命令，行内出现三色徽章：本机成立 / 待复核 / 本机不成立，悬停看每一项检查 |
+
+检测通过的条目，状态列后面会多一个绿色的「✓ 本机已验证」（悬停显示时间与机器）；这个标记只由 `playbook_verify` 写，导入不会带过去。
+
+表头的「已验证 N」是个开关：点一下只看本机验证过的条目，再点一下取消。条目在验证之后又被改过时会多一个黄色「⚠ 待复查」——说明当时的结论已经不是最新内容，建议重跑一次检测。
+
+子命令还接受中文别名：`/playbook 导出`、`/playbook 导入`、`/playbook 检测`、`/playbook 沉淀`、`/playbook 列表`。
+
+### 重启之后面板不该是空的（0.13.2）
+
+工作区列表是进程内状态，只由 `session/created` 和工具调用登记。刚重启 DSH、还没跑过任何 playbook 工具时，
+面板以前会退回到 Host 进程自己的 cwd，渲染出一张「0 条」的假工作区。0.13.2 起：
+
+- 同时监听 `agent/created`（`source: 'resume'` 也会触发），重启后打开会话就能重新登记工作区；
+- 没有已知工作区时不再拿 `process.cwd()` 兜底，面板显示「还没有记录到工作区…」而不是一张空表。
+
+> 这一条改的是 `lib/index.js` 的监听器，仍需重启 DSH 生效；`client.js` 的文案刷新页面即可。
+
+
+0.6.1 起插件带一个自己的设置页，注册在 `settings.section`（`id: playbook`，`order: 30`）
+并用同 id 的 `settings.section.icon` 贡献左侧导航图标 —— 换成独立设置页而不是塞进
+`settings.plugins.tab`，是因为后者渲染在「设置 → 内置插件」那一节里，跟侧栏的「插件」页不是一回事。
+
+页面内容：搜索框（标题 / id / 标签）、状态筛选（全部 / active / draft / deprecated 带计数）、
+每个工作区一张表（标题、id、状态、相对时间、使用计数、操作），点一行展开 Markdown 正文，
+草稿与已废弃行可「转正」或「删除」（都是两步确认），下方是同一工作区的交付闸门表
+（等级、建议等级、是否用户确认、跑数、通过率）。
+
+面板要读工作区，而 Client 读不到，所以 Host 侧开了五条路由（`lib/api.js`）：
+
+| 路由 | 方法 | 返回 |
+| --- | --- | --- |
+| `/playbook/api/workspaces` | GET | 这次会话导航过的工作区 + 插件版本 |
+| `/playbook/api/summary?cwd=` | GET | 该工作区的条目与闸门摘要（省略 `cwd` 时取已知工作区） |
+| `/playbook/api/playbook?cwd=&id=` | GET | 单条条目（含 Markdown 正文与文件路径） |
+| `/playbook/api/promote` | POST | 把草稿转正，等价于 `playbook_promote` |
+| `/playbook/api/delete` | POST | 删掉一条草稿/已废弃条目；`active` 回 409（先降级再删） |
+
+所有响应 `cache-control: no-store`；方法不对回 405 并带 `allow`；除转正与删除外全部只读，
+两个写操作都只在状态真的变化时才落盘。`id` 只接受 `[A-Za-z0-9][A-Za-z0-9._-]*`，
+`..` 与路径分隔符一律拒绝，删不掉不存在的文件时回 404 而不是报错。没有 `webServer` 服务的
+无头 profile 不会注册这些路由，工具/斜杠命令/技能照常可用。
+
+> Client 侧改 `client.js` 只需刷新页面（`dsh.client.platform: web` 会重新加载）；
+> 改 `lib/*.js` 仍需重启 DSH 重新 `import`。
+
+## 展示元数据（插件面板里长什么样）
+
+面板和设置页**不激活插件**就要显示它的标题、描述、图标和详情页，所以这些必须作为包资源导出（0.5.0 起已补齐）：
+
+| 资源 | 作用 |
+| --- | --- |
+| `locale/en.json` / `locale/zh.json` | `meta.title`、`meta.description`、`meta.detail`（中文指向 `docs/DETAIL.zh.md`，英文指向 `docs/DETAIL.md`） |
+| `icon.svg` | 36×36 图标，纯 path、无 `<text>`/`<style>`/`<image>`/动画 |
+| `docs/DETAIL*.md` | 详情页正文：**只允许一行图片**，即 `![alt](preview.svg)` |
+| `docs/preview.svg` | 功能图，640×300 viewBox，无文字（中英文共用一张） |
+
+`package.json` 里对应的 `exports` 是 `"./locale/*.json"` 与 `"./icon"`，`files` 里要包含
+`locale/*.json`、`docs`、`icon.svg`。少一个字段不会让插件挂掉，但面板会退回显示包名、
+或者把安装信息显示成一段 spec 字符串。
+
+> 本地目录安装（`add <路径>`）会把依赖记成 `link:<绝对路径>`，面板据此显示「本地开发」；
+> `dsh plugin` 重复安装同一个包只会回 `already-installed`，要刷新内容得 `remove` 之后再 `add`。
+
 ## 安装
 
+要求：DSH `>=0.2.0-rc.2`（清单里的 `engines.dsh`），Node `>=22`。
+
 ```bash
+# 本地目录——开发时用这个：依赖记成 link，改 client.js 刷新页面即生效
 dsh plugin --profile desktop add <本目录的绝对路径>
+
+# 从 git 装
+dsh plugin --profile desktop add github:yangyiqun747/dsh-plugin-playbook
+
+# 从 npm 装（发布名 `@yangyiqun747/dsh-plugin-playbook`）
+dsh plugin --profile desktop add @yangyiqun747/dsh-plugin-playbook@0.14.0
 ```
 
-卸载：`dsh plugin --profile desktop remove dsh-plugin-playbook`。
+装完重启 DSH。`client.js` 的改动刷新页面即可；`lib/*.js` 必须重启才会重新 import。
+
+卸载：`dsh plugin --profile desktop remove @yangyiqun747/dsh-plugin-playbook`。
+
+> 依赖 `@deepseek-ai/schemastery`（`^3.19.0`）是真实 dependency，安装时随包一起装，
+> 不需要宿主预先提供。
 
 > **profile 被 pnpm 卡住时**：如果 `install_bundle` 报的错跟本插件无关（例如
 > `ENOENT ... dsh-plugin-whale-maid-1.0.0.tgz`），那是 profile 的 `pnpm-lock.yaml` 里

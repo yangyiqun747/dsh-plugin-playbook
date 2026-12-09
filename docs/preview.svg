@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="300" viewBox="0 0 640 300" role="img" aria-label="Three finished tasks fold into one playbook card that keeps the steps">
+  <rect x="60" y="52" width="160" height="52" rx="10" fill="#D7E2F2"/>
+  <rect x="76" y="70" width="86" height="6" rx="3" fill="#8FB0DA"/>
+  <rect x="76" y="84" width="54" height="6" rx="3" fill="#8FB0DA"/>
+
+  <rect x="60" y="122" width="160" height="52" rx="10" fill="#EEF3FA" stroke="#3E67A8" stroke-width="2"/>
+  <path d="M76 148 L84 156 L98 141" fill="none" stroke="#3E67A8" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="110" y="140" width="86" height="6" rx="3" fill="#8FB0DA"/>
+  <rect x="110" y="154" width="54" height="6" rx="3" fill="#8FB0DA"/>
+
+  <rect x="60" y="192" width="160" height="52" rx="10" fill="#D7E2F2"/>
+  <rect x="76" y="210" width="86" height="6" rx="3" fill="#8FB0DA"/>
+  <rect x="76" y="224" width="54" height="6" rx="3" fill="#8FB0DA"/>
+
+  <path d="M246 150 L318 150" fill="none" stroke="#5B7599" stroke-width="4" stroke-linecap="round"/>
+  <path d="M306 136 L322 150 L306 164" fill="none" stroke="#5B7599" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <rect x="352" y="56" width="228" height="188" rx="16" fill="#3E67A8"/>
+  <circle cx="392" cy="96" r="18" fill="#FFFFFF"/>
+  <path d="M383 96 L390 103 L402 89" fill="none" stroke="#3E67A8" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="424" y="90" width="120" height="10" rx="5" fill="#FFFFFF"/>
+
+  <rect x="378" y="132" width="176" height="8" rx="4" fill="#C8D9F0"/>
+  <rect x="378" y="154" width="140" height="8" rx="4" fill="#C8D9F0"/>
+  <rect x="378" y="176" width="160" height="8" rx="4" fill="#C8D9F0"/>
+  <rect x="378" y="198" width="112" height="8" rx="4" fill="#C8D9F0"/>
+
+  <path d="M524 214 A 22 22 0 1 1 500 236" fill="none" stroke="#8FB0DA" stroke-width="4" stroke-linecap="round"/>
+  <path d="M500 224 L500 238 L514 238" fill="none" stroke="#8FB0DA" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

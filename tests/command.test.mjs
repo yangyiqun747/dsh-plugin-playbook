@@ -47,11 +47,25 @@ test('/playbook with no arguments prints help with a live summary', async () => 
   });
 });
 
-test('/playbook list defaults to active and honours a status filter', async () => {
+test('/playbook list defaults to visible (no archived) and honours a status filter', async () => {
   await withStore(async dir => {
-    const active = await runPlaybookCommand('list', dir);
-    assert.match(active.text, /active-one/);
-    assert.doesNotMatch(active.text, /draft-two/);
+    const visible = await runPlaybookCommand('list', dir);
+    assert.match(visible.text, /active-one/);
+    assert.match(visible.text, /draft-two/);
+
+    const archived = await runPlaybookCommand('archive draft-two', dir);
+    assert.match(archived.text, /draft → archived/);
+
+    const afterArchive = await runPlaybookCommand('list', dir);
+    assert.match(afterArchive.text, /active-one/);
+    assert.doesNotMatch(afterArchive.text, /draft-two/);
+
+    const archivedOnly = await runPlaybookCommand('list archived', dir);
+    assert.match(archivedOnly.text, /draft-two/);
+    assert.doesNotMatch(archivedOnly.text, /active-one/);
+
+    const restored = await runPlaybookCommand('restore draft-two', dir);
+    assert.match(restored.text, /archived → draft/);
 
     const drafts = await runPlaybookCommand('list draft', dir);
     assert.match(drafts.text, /draft-two/);

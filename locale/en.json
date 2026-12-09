@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Playbook",
+    "description": "Saves a successful task as a reusable playbook of steps and pitfalls, recalls it on similar work, and runs delivery gates backed by objective evidence.",
+    "detail": "docs/DETAIL.md"
+  }
+}

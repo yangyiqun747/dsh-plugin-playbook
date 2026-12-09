@@ -7,6 +7,7 @@
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { writeFileSync } from 'node:fs';
 import { mkdtemp, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -63,6 +64,7 @@ async function harness(services = {}) {
   const mock = mockContext(services);
   const sessions = registerGates(mock.ctx, {
     workspaceOf: () => workspace,
+    playbookDirOf: () => join(workspace, '.dsh', 'playbooks'),
     gateDirName: '.dsh/gates',
     promptSectionOrder: 140,
     textBlock: text => [{ type: 'text', text }],
@@ -314,7 +316,39 @@ test('gate_check + gate_finish(pass) records stats and closes the gate', async (
   const text = await readFile(finished.file, 'utf8');
   assert.match(text, /passed: 1/);
   assert.match(text, /全绿/);
+  // A passing gate is the one moment the evidence already exists in checked
+  // form, so a draft must appear without any model work.
+  const gateId = [...h.sessions.values()][0].gate.id;
+  assert.equal(finished.draft, `gate-${gateId}`);
+  assert.equal(finished.draft_action, 'created');
+  const draft = await readFile(join(h.workspace, '.dsh', 'playbooks', `${finished.draft}.md`), 'utf8');
+  assert.match(draft, /status: "draft"/);
+  assert.match(draft, /单测全绿 —— 验证：`node --test`/);
+  assert.match(draft, /README 已更新 —— 验证：`grep README`/);
+  assert.match(draft, /## SOP/);
+  assert.match(draft, /## 验证/);
   assert.deepEqual(await h.guard({ name: 'write', agent: AGENT }), { kind: 'allow' });
+});
+
+test('a second pass refreshes the same draft and never overwrites a promoted one', async () => {
+  const h = await openGate();
+  await h.call('gate_check', { item: 'unit', status: 'passed', command: 'node --test', exit_code: 0 });
+  await h.call('gate_check', { item: 'docs', status: 'passed', command: 'grep README', exit_code: 0 });
+  const first = await h.call('gate_finish', { outcome: 'pass' });
+  assert.equal(first.draft_action, 'created');
+
+  // promote it by hand, then run the gate again: the machine draft must not
+  // clobber what a person already curated.
+  const playbookDir = join(h.workspace, '.dsh', 'playbooks');
+  const promoted = await readFile(join(playbookDir, `${first.draft}.md`), 'utf8');
+  writeFileSync(join(playbookDir, `${first.draft}.md`), promoted.replace('status: "draft"', 'status: "active"'));
+
+  await h.call('gate_start', { id: h.proposed.id, user_confirmed: true });
+  await h.call('gate_check', { item: 'unit', status: 'passed', command: 'node --test', exit_code: 0 });
+  await h.call('gate_check', { item: 'docs', status: 'passed', command: 'grep README', exit_code: 0 });
+  const second = await h.call('gate_finish', { outcome: 'pass' });
+  assert.equal(second.draft_action, 'kept');
+  assert.match(await readFile(join(playbookDir, `${first.draft}.md`), 'utf8'), /status: "active"/);
 });
 
 test('gate_finish(fail) counts a failure and gate_finish(exempt) does not', async () => {
